@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Análise de Queda Pélvica - Cinemática</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Hammer.js (Requisito para o Zoom do Chart.js) -->
+    <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8"></script>
+    <!-- Chart.js Zoom Plugin -->
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+    <!-- JSZip (Para criar a pasta ZIP com os arquivos) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        /* Estilo para garantir que o canvas possa ser redimensionado corretamente */
+        .chart-container {
+            position: relative;
+            height: 60vh;
+            width: 100%;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans min-h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="bg-blue-900 text-white p-6 shadow-md">
+        <div class="max-w-7xl mx-auto flex items-center gap-3">
+            <i data-lucide="activity" class="w-8 h-8"></i>
+            <div>
+                <h1 class="text-2xl font-bold">Análise de Queda Pélvica</h1>
+                <p class="text-blue-200 text-sm">Processamento de dados cinemáticos (Plano Frontal)</p>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-grow max-w-7xl mx-auto w-full p-4 sm:p-6 flex flex-col gap-6">
+
+        <!-- Upload & Filter Section (Passo 1 Integrado) -->
+        <div class="bg-white rounded-xl shadow-sm p-6 border border-slate-200">
+            <h2 class="text-lg font-semibold mb-4 flex items-center gap-2">
+                <i data-lucide="upload" class="w-5 h-5 text-blue-600"></i> Passo 1: Importar e Suavizar Dados
+            </h2>
+            <div class="flex items-center justify-center w-full">
+                <label for="dropzone-file" class="flex flex-col items-center justify-center w-full h-32 border-2 border-slate-300 border-dashed rounded-lg cursor-pointer bg-slate-50 hover:bg-slate-100 transition-colors">
+                    <div class="flex flex-col items-center justify-center pt-5 pb-6">
+                        <i data-lucide="file-spreadsheet" class="w-8 h-8 mb-3 text-slate-400"></i>
+                        <p class="mb-2 text-sm text-slate-500"><span class="font-semibold">Clique para anexar</span> ou arraste o ficheiro</p>
+                        <p class="text-xs text-slate-500">Apenas ficheiros .tsv ou .txt</p>
+                    </div>
+                    <input id="dropzone-file" type="file" class="hidden" accept=".tsv,.txt" onchange="handleFileUpload(event)" />
+                </label>
+            </div>
+            
+            <!-- Content shown after upload -->
+            <div id="post-upload-container" class="hidden mt-6 flex-col gap-4">
+                <div id="file-info" class="text-sm bg-blue-50 text-blue-800 p-3 rounded border border-blue-200">
+                    <!-- Metadata will be injected here -->
+                </div>
+                
+                <div class="bg-slate-50 border border-slate-200 p-4 rounded-md">
+                    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-2">
+                        <div>
+                            <span class="text-sm text-slate-800 font-semibold block">Filtro Butterworth (Passa-Baixo Bidirecional / Zero-Lag)</span>
+                            <span class="text-xs text-slate-500">Ajuste a Frequência de Corte (Cutoff). Zero = dados brutos originais.</span>
+                        </div>
+                        <span id="filter-value-display" class="bg-blue-100 text-blue-800 text-xs font-bold px-3 py-1.5 rounded-full whitespace-nowrap">0 (Desligado)</span>
+                    </div>
+                    <div class="flex items-center gap-4 px-2">
+                        <span class="text-xs text-slate-500 font-medium">Desligado</span>
+                        <input type="range" id="filter-slider" min="0" max="20" step="1" value="0" class="w-full h-2 bg-slate-300 rounded-lg appearance-none cursor-pointer" oninput="applyFilter(this.value)">
+                        <span class="text-xs text-slate-500 font-medium">20 Hz</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Chart Section -->
+        <div id="chart-section" class="bg-white rounded-xl shadow-sm p-6 border border-slate-200 hidden flex-col gap-4">
+            <div class="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+                <h2 class="text-lg font-semibold flex items-center gap-2">
+                    <i data-lucide="line-chart" class="w-5 h-5 text-blue-600"></i> Passo 2: Seleção de Picos e Vales
+                </h2>
+                <div class="flex flex-wrap items-center gap-2 text-sm bg-slate-50 p-1.5 rounded-lg border border-slate-200">
+                    <button id="mode-peak" onclick="setSelectionMode('peak')" class="flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors bg-red-100 text-red-800 font-medium border border-red-200 shadow-sm">
+                        <span class="w-3 h-3 rounded-full bg-red-500 block"></span> Marcar Picos
+                    </button>
+                    <button id="mode-valley" onclick="setSelectionMode('valley')" class="flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors text-slate-600 hover:bg-slate-200">
+                        <span class="w-3 h-3 rounded-full bg-blue-500 block"></span> Marcar Vales
+                    </button>
+                    <button id="mode-neutral" onclick="setSelectionMode('neutral')" class="flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors text-slate-600 hover:bg-slate-200" title="Apagar marcação do ponto">
+                        <i data-lucide="eraser" class="w-4 h-4"></i> Borracha
+                    </button>
+                    <div class="hidden sm:block w-px h-6 bg-slate-300 mx-1"></div>
+                    <button onclick="resetZoom()" class="text-blue-600 hover:text-blue-800 underline flex items-center gap-1 px-2 text-xs">
+                        <i data-lucide="zoom-in" class="w-3 h-3"></i> Resetar Zoom
+                    </button>
+                    <button id="btn-undo" onclick="undoLastAction()" disabled class="text-slate-600 hover:text-slate-900 underline flex items-center gap-1 px-2 text-xs disabled:opacity-50 disabled:cursor-not-allowed">
+                        <i data-lucide="undo" class="w-3 h-3"></i> Desfazer
+                    </button>
+                </div>
+            </div>
+
+            <div class="text-sm text-slate-600 bg-yellow-50 border border-yellow-200 p-3 rounded-md flex gap-2">
+                <i data-lucide="info" class="w-5 h-5 text-yellow-600 flex-shrink-0"></i>
+                <p><strong>Instruções:</strong> Use a roda do mouse para dar <b>zoom</b> e arraste para navegar. <b>Selecione a ferramenta acima</b> (Pico, Vale ou Borracha) e clique num ponto no gráfico. Clicar em um ponto já marcado irá desmarcá-lo. Você também pode clicar em <b>Desfazer (ou Ctrl+Z)</b>. <b>Nota:</b> A análise gera relatórios baseados em <b>Ciclos</b> (cada ciclo é formado por 2 Picos consecutivos e 1 Vale entre eles).</p>
+            </div>
+
+            <div class="chart-container border border-slate-200 rounded-lg bg-slate-50 p-2">
+                <canvas id="pelvicChart"></canvas>
+            </div>
+        </div>
+
+        <!-- Results Section -->
+        <div id="results-section" class="bg-white rounded-xl shadow-sm p-6 border border-slate-200 hidden flex-col gap-4">
+            <h2 class="text-lg font-semibold flex items-center gap-2">
+                <i data-lucide="calculator" class="w-5 h-5 text-blue-600"></i> Passo 3: Resultados da Análise
+            </h2>
+            
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <!-- Ciclos Stats -->
+                <div class="p-4 rounded-lg bg-indigo-50 border border-indigo-100">
+                    <h3 class="font-semibold text-indigo-800 mb-3 flex items-center gap-2">
+                        <i data-lucide="refresh-cw" class="w-4 h-4"></i> Ciclos (Passos)
+                    </h3>
+                    <div class="flex justify-between mb-2">
+                        <span class="text-slate-600">Identificados:</span>
+                        <span id="cycle-count" class="font-medium text-slate-900">0</span>
+                    </div>
+                    <div class="flex justify-between mb-2">
+                        <span class="text-slate-600">Dur. Média (s):</span>
+                        <span id="cycle-mean-dur" class="font-bold text-indigo-600">0,0000</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-slate-600">Cadência (ppm):</span>
+                        <span id="cycle-cadence" class="font-medium text-slate-900">0,00</span>
+                    </div>
+                </div>
+
+                <!-- Peaks Stats -->
+                <div class="p-4 rounded-lg bg-red-50 border border-red-100">
+                    <h3 class="font-semibold text-red-800 mb-3 flex items-center gap-2">
+                        <i data-lucide="arrow-up-circle" class="w-4 h-4"></i> Valores Máximos (Picos)
+                    </h3>
+                    <div class="flex justify-between mb-2">
+                        <span class="text-slate-600">Média (Graus):</span>
+                        <span id="peak-mean" class="font-bold text-red-600">0,0000</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-slate-600">Desvio Padrão:</span>
+                        <span id="peak-sd" class="font-medium text-slate-900">0,0000</span>
+                    </div>
+                </div>
+
+                <!-- Valleys Stats -->
+                <div class="p-4 rounded-lg bg-blue-50 border border-blue-100">
+                    <h3 class="font-semibold text-blue-800 mb-3 flex items-center gap-2">
+                        <i data-lucide="arrow-down-circle" class="w-4 h-4"></i> Valores Mínimos (Vales)
+                    </h3>
+                    <div class="flex justify-between mb-2">
+                        <span class="text-slate-600">Média (Graus):</span>
+                        <span id="valley-mean" class="font-bold text-blue-600">0,0000</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-slate-600">Desvio Padrão:</span>
+                        <span id="valley-sd" class="font-medium text-slate-900">0,0000</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-4 flex justify-end gap-3">
+                <button onclick="exportAllToZip()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-6 rounded-lg shadow transition-colors flex items-center gap-2">
+                    <i data-lucide="folder-down" class="w-5 h-5"></i> Baixar Resultados (Pasta ZIP)
+                </button>
+            </div>
+        </div>
+
+    </main>
+
+    <footer class="text-center text-slate-500 text-sm py-4 mt-auto">
+        &copy; 2026 Análise Biomecânica - Queda Pélvica
+    </footer>
+
+    <script>
+        // Inicializa os ícones
+        lucide.createIcons();
+
+        // Variáveis globais para armazenar os dados e estado
+        let originalRawData = []; // Array intocável com os dados importados originais
+        let rawData = []; // Array de valores y (pode ser a versão filtrada ou a original)
+        let timeData = []; // Array de valores x (tempo calculado)
+        let originalMetadata = {};
+        let originalHeaderLines = [];
+        
+        let currentFrequency = 120; // Frequência de amostragem padrão
+        
+        let pointColors = [];
+        let pointRadiuses = [];
+        let pointBorderColors = [];
+        
+        let selectedPeaks = new Set(); // Guarda os índices dos picos
+        let selectedValleys = new Set(); // Guarda os índices dos vales
+        let selectionHistory = []; // Guarda o histórico de ações para desfazer
+        let currentSelectionMode = 'peak'; // Modo de ferramenta atual: 'peak', 'valley' ou 'neutral'
+        let currentFileName = "Analise_Pelvica"; // Nome base do arquivo
+
+        let chartInstance = null;
+
+        // Cor padrão dos pontos
+        const COLOR_NEUTRAL = 'rgba(156, 163, 175, 0.5)'; // Slate 400
+        const COLOR_PEAK = 'rgba(239, 68, 68, 1)'; // Red 500
+        const COLOR_VALLEY = 'rgba(59, 130, 246, 1)'; // Blue 500
+
+        const RADIUS_NEUTRAL = 1;
+        const RADIUS_SELECTED = 6;
+
+        // Plugin para garantir fundo branco na exportação da imagem
+        const customCanvasBackgroundColor = {
+            id: 'customCanvasBackgroundColor',
+            beforeDraw: (chart, args, options) => {
+                const {ctx} = chart;
+                ctx.save();
+                ctx.globalCompositeOperation = 'destination-over';
+                ctx.fillStyle = options.color || '#ffffff';
+                ctx.fillRect(0, 0, chart.width, chart.height);
+                ctx.restore();
+            }
+        };
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const text = e.target.result;
+                currentFileName = file.name.replace(/\.[^/.]+$/, ""); // Salva nome sem extensão
+                processTSV(text, file.name);
+            };
+            reader.readAsText(file);
+        }
+
+        function processTSV(text, filename) {
+            const lines = text.split(/\r?\n/);
+            
+            originalRawData = [];
+            rawData = [];
+            timeData = [];
+            originalMetadata = {};
+            originalHeaderLines = [];
+            
+            // Reseta seleções e filtros
+            selectedPeaks.clear();
+            selectedValleys.clear();
+            selectionHistory = [];
+            updateUndoButton();
+            document.getElementById('filter-slider').value = 0;
+            document.getElementById('filter-value-display').innerText = "0 (Desligado)";
+            
+            pointColors = [];
+            pointRadiuses = [];
+            pointBorderColors = [];
+
+            let dataStartIndex = 8; // Linha 9 é o índice 8
+
+            // Extrair Metadados (Linhas 0 a 5 normalmente)
+            for (let i = 0; i < Math.min(8, lines.length); i++) {
+                originalHeaderLines.push(lines[i]);
+                if (lines[i].trim() !== '') {
+                    let parts = lines[i].split('\t');
+                    if (parts.length >= 2) {
+                        originalMetadata[parts[0]] = parts[1];
+                    }
+                }
+            }
+
+            currentFrequency = parseFloat(originalMetadata['FREQUENCY']) || 120;
+
+            // Extrair Dados
+            for (let i = dataStartIndex; i < lines.length; i++) {
+                if (lines[i].trim() === '') continue; // Pular linhas em branco
+                
+                let val = parseFloat(lines[i].replace(',', '.')); // Garantir ponto decimal
+                if (!isNaN(val)) {
+                    originalRawData.push(val);
+                    rawData.push(val); // Inicialmente, os dados em uso são os originais
+                    
+                    // Calcula o tempo: frame / frequência
+                    let timeStr = (originalRawData.length - 1) / currentFrequency;
+                    timeData.push(timeStr);
+                    
+                    pointColors.push(COLOR_NEUTRAL);
+                    pointRadiuses.push(RADIUS_NEUTRAL);
+                    pointBorderColors.push(COLOR_NEUTRAL);
+                }
+            }
+
+            // Atualiza UI de informações do arquivo
+            const infoDiv = document.getElementById('file-info');
+            infoDiv.innerHTML = `
+                <strong>Ficheiro:</strong> ${filename} <br>
+                <strong>Frames Encontrados:</strong> ${originalRawData.length} (Esperado: ${originalMetadata['NO_OF_FRAMES'] || 'N/A'}) <br>
+                <strong>Frequência de Amostragem:</strong> ${currentFrequency} Hz <br>
+                <strong>Tipo de Dado:</strong> ${originalMetadata['DATA_TYPES'] || 'N/A'}
+            `;
+            
+            // Mostrar os elementos ocultos do Passo 1 e os restantes passos
+            document.getElementById('post-upload-container').classList.remove('hidden');
+            document.getElementById('post-upload-container').classList.add('flex');
+            
+            document.getElementById('chart-section').classList.remove('hidden');
+            document.getElementById('chart-section').classList.add('flex');
+            document.getElementById('results-section').classList.remove('hidden');
+            document.getElementById('results-section').classList.add('flex');
+
+            renderChart();
+            updateStats();
+        }
+
+        // --- FILTRO BUTTERWORTH DIGITAL (Bidirecional / Zero-Lag) ---
+        function applyFilter(cutoffStr) {
+            const cutoff = parseFloat(cutoffStr);
+            
+            document.getElementById('filter-value-display').innerText = cutoff === 0 ? "0 (Desligado)" : `${cutoff} Hz`;
+
+            if (cutoff === 0) {
+                // Restaura os dados originais brutos
+                rawData = [...originalRawData];
+            } else {
+                // Limite de segurança: A Frequência de Corte não pode exceder o Limite de Nyquist (metade da amostragem)
+                const safeCutoff = Math.min(cutoff, (currentFrequency / 2) - 1);
+
+                // Cálculo dos coeficientes para Filtro Butterworth Passa-Baixo (Low-pass)
+                const w0 = 2 * Math.PI * safeCutoff / currentFrequency;
+                const alpha = Math.sin(w0) / Math.SQRT2;
+
+                let b0 = (1 - Math.cos(w0)) / 2;
+                let b1 = 1 - Math.cos(w0);
+                let b2 = (1 - Math.cos(w0)) / 2;
+                let a0 = 1 + alpha;
+                let a1 = -2 * Math.cos(w0);
+                let a2 = 1 - alpha;
+
+                // Normalização dos coeficientes
+                b0 /= a0; b1 /= a0; b2 /= a0;
+                a1 /= a0; a2 /= a0;
+
+                // 1. PASSO DIRETO (Forward Pass)
+                let y_forward = new Array(originalRawData.length);
+                let x_p1 = originalRawData[0], x_p2 = originalRawData[0];
+                let y_p1 = originalRawData[0], y_p2 = originalRawData[0];
+
+                for (let i = 0; i < originalRawData.length; i++) {
+                    y_forward[i] = b0 * originalRawData[i] + b1 * x_p1 + b2 * x_p2 - a1 * y_p1 - a2 * y_p2;
+                    x_p2 = x_p1;
+                    x_p1 = originalRawData[i];
+                    y_p2 = y_p1;
+                    y_p1 = y_forward[i];
+                }
+
+                // 2. PASSO INVERSO (Backward Pass / Zero-Lag)
+                // Isto dobra a ordem do filtro (efetivamente 4ª ordem) e previne atraso temporal (phase shift)
+                let z_backward = new Array(y_forward.length);
+                let y_rev_p1 = y_forward[y_forward.length - 1], y_rev_p2 = y_forward[y_forward.length - 1];
+                let z_p1 = y_forward[y_forward.length - 1], z_p2 = y_forward[y_forward.length - 1];
+
+                for (let i = y_forward.length - 1; i >= 0; i--) {
+                    z_backward[i] = b0 * y_forward[i] + b1 * y_rev_p1 + b2 * y_rev_p2 - a1 * z_p1 - a2 * z_p2;
+                    y_rev_p2 = y_rev_p1;
+                    y_rev_p1 = y_forward[i];
+                    z_p2 = z_p1;
+                    z_p1 = z_backward[i];
+                }
+
+                // O array final suavizado é o resultado bidirecional
+                rawData = z_backward;
+            }
+
+            // Atualiza o gráfico e as estatísticas com os novos dados
+            if (chartInstance) {
+                chartInstance.data.datasets[0].data = rawData;
+                chartInstance.update();
+            }
+            updateStats();
+        }
+
+        function renderChart() {
+            const ctx = document.getElementById('pelvicChart').getContext('2d');
+
+            if (chartInstance) {
+                chartInstance.destroy();
+            }
+
+            const chartTitle = originalMetadata['DATA_TYPES'] || 'Análise Cinemática';
+
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: timeData.map(t => t.toFixed(2)), // Formata o tempo para o eixo X
+                    datasets: [
+                        {
+                            label: 'Queda Pélvica',
+                            data: rawData,
+                            borderColor: 'rgba(148, 163, 184, 0.8)', // Linha Slate 400
+                            borderWidth: 1.5,
+                            pointBackgroundColor: pointColors,
+                            pointBorderColor: pointBorderColors,
+                            pointRadius: pointRadiuses,
+                            pointHoverRadius: 8,
+                            fill: false,
+                            tension: 0.1 // Leve suavização
+                        },
+                        {
+                            label: 'Picos (Máximos)',
+                            data: [], // Dataset vazio, apenas para a legenda
+                            borderColor: COLOR_PEAK,
+                            backgroundColor: COLOR_PEAK,
+                            pointRadius: 5,
+                            pointStyle: 'circle',
+                            borderWidth: 0
+                        },
+                        {
+                            label: 'Vales (Mínimos)',
+                            data: [], // Dataset vazio, apenas para a legenda
+                            borderColor: COLOR_VALLEY,
+                            backgroundColor: COLOR_VALLEY,
+                            pointRadius: 5,
+                            pointStyle: 'circle',
+                            borderWidth: 0
+                        }
+                    ]
+                },
+                plugins: [customCanvasBackgroundColor],
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'nearest',
+                        intersect: true,
+                        axis: 'xy'
+                    },
+                    plugins: {
+                        customCanvasBackgroundColor: {
+                            color: '#ffffff'
+                        },
+                        title: {
+                            display: true,
+                            text: chartTitle,
+                            font: { size: 16 }
+                        },
+                        legend: {
+                            display: true,
+                            position: 'top',
+                            labels: {
+                                usePointStyle: true,
+                                padding: 20
+                            }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                title: (context) => `Tempo: ${context[0].label}s`,
+                                label: (context) => `Ângulo: ${context.raw}º`
+                            }
+                        },
+                        zoom: {
+                            pan: {
+                                enabled: true,
+                                mode: 'x', // Permitir pan apenas no eixo X para focar no tempo
+                            },
+                            zoom: {
+                                wheel: {
+                                    enabled: true,
+                                },
+                                pinch: {
+                                    enabled: true
+                                },
+                                mode: 'x', // Zoom apenas no eixo X
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            title: {
+                                display: true,
+                                text: 'Tempo (Segundos)'
+                            },
+                            ticks: {
+                                maxTicksLimit: 20
+                            }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: 'Ângulo (Graus)'
+                            }
+                        }
+                    },
+                    onClick: (e, elements) => {
+                        if (elements.length > 0) {
+                            const index = elements[0].index;
+                            togglePointState(index);
+                        }
+                    }
+                }
+            });
+        }
+
+        function resetZoom() {
+            if (chartInstance) {
+                chartInstance.resetZoom();
+            }
+        }
+
+        function setSelectionMode(mode) {
+            currentSelectionMode = mode;
+            
+            // Estilos base para os botões de seleção
+            const baseClass = "flex items-center gap-2 px-3 py-1.5 rounded-md transition-colors ";
+            const inactiveClass = baseClass + "text-slate-600 hover:bg-slate-200";
+            
+            // Atualiza aparência visual do botão ativo
+            document.getElementById('mode-peak').className = mode === 'peak' ? baseClass + "bg-red-100 text-red-800 font-medium border border-red-200 shadow-sm" : inactiveClass;
+            document.getElementById('mode-valley').className = mode === 'valley' ? baseClass + "bg-blue-100 text-blue-800 font-medium border border-blue-200 shadow-sm" : inactiveClass;
+            document.getElementById('mode-neutral').className = mode === 'neutral' ? baseClass + "bg-slate-200 text-slate-800 font-medium border border-slate-300 shadow-sm" : inactiveClass;
+        }
+
+        function setPointVisuals(index, type) {
+            if (type === 'peak') {
+                pointColors[index] = COLOR_PEAK;
+                pointBorderColors[index] = COLOR_PEAK;
+                pointRadiuses[index] = RADIUS_SELECTED;
+            } else if (type === 'valley') {
+                pointColors[index] = COLOR_VALLEY;
+                pointBorderColors[index] = COLOR_VALLEY;
+                pointRadiuses[index] = RADIUS_SELECTED;
+            } else {
+                pointColors[index] = COLOR_NEUTRAL;
+                pointBorderColors[index] = COLOR_NEUTRAL;
+                pointRadiuses[index] = RADIUS_NEUTRAL;
+            }
+        }
+
+        function togglePointState(index) {
+            // Salva o estado atual no histórico antes de alterar
+            let prevState = 'neutral';
+            if (selectedPeaks.has(index)) prevState = 'peak';
+            else if (selectedValleys.has(index)) prevState = 'valley';
+            
+            selectionHistory.push({ index: index, previousState: prevState });
+
+            // Remove o ponto temporariamente das listas para aplicar a nova lógica
+            selectedPeaks.delete(index);
+            selectedValleys.delete(index);
+
+            // Aplica a marcação baseada no modo selecionado e se é clique repetido (toggle off)
+            if (currentSelectionMode === 'peak') {
+                if (prevState !== 'peak') {
+                    selectedPeaks.add(index);
+                    setPointVisuals(index, 'peak');
+                } else {
+                    setPointVisuals(index, 'neutral'); // Desmarca se clicar de novo num Pico
+                }
+            } else if (currentSelectionMode === 'valley') {
+                if (prevState !== 'valley') {
+                    selectedValleys.add(index);
+                    setPointVisuals(index, 'valley');
+                } else {
+                    setPointVisuals(index, 'neutral'); // Desmarca se clicar de novo num Vale
+                }
+            } else if (currentSelectionMode === 'neutral') {
+                // Borracha desmarca qualquer coisa
+                setPointVisuals(index, 'neutral');
+            }
+
+            // Atualiza gráfico e estatísticas
+            chartInstance.update();
+            updateStats();
+            updateUndoButton();
+        }
+
+        function undoLastAction() {
+            if (selectionHistory.length === 0) return;
+            
+            const lastAction = selectionHistory.pop();
+            const index = lastAction.index;
+            const targetState = lastAction.previousState;
+
+            // Remove de qualquer seleção atual
+            selectedPeaks.delete(index);
+            selectedValleys.delete(index);
+
+            // Restaura o estado anterior do ponto
+            if (targetState === 'peak') {
+                selectedPeaks.add(index);
+            } else if (targetState === 'valley') {
+                selectedValleys.add(index);
+            }
+            setPointVisuals(index, targetState);
+
+            chartInstance.update();
+            updateStats();
+            updateUndoButton();
+        }
+
+        function updateUndoButton() {
+            const btn = document.getElementById('btn-undo');
+            if (btn) {
+                btn.disabled = selectionHistory.length === 0;
+            }
+        }
+
+        // Adiciona atalho de teclado (Ctrl+Z ou Cmd+Z) para desfazer a marcação
+        document.addEventListener('keydown', function(event) {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'z') {
+                undoLastAction();
+            }
+        });
+
+        // Utilitário para formatar números no padrão brasileiro (vírgula decimal e casas decimais)
+        function fmt(num, dec = 4) {
+            return num.toFixed(dec).replace('.', ',');
+        }
+
+        // Calcula os ciclos (um ciclo = Pico Inicial até o Próximo Pico, com um Vale no meio)
+        function calculateCycles() {
+            let sortedPeaks = Array.from(selectedPeaks).sort((a, b) => a - b);
+            let sortedValleys = Array.from(selectedValleys).sort((a, b) => a - b);
+            let cycles = [];
+
+            for (let i = 0; i < sortedPeaks.length - 1; i++) {
+                let pStart = sortedPeaks[i];
+                let pEnd = sortedPeaks[i+1];
+
+                // Encontrar os vales que estão entre pStart e pEnd
+                let valleysInBetween = sortedValleys.filter(v => v > pStart && v < pEnd);
+
+                if (valleysInBetween.length === 0) continue; // Ciclo inválido se não tiver vale
+
+                // Pega o vale mais profundo (menor valor no gráfico) caso a pessoa marque mais de um por acidente
+                let vIndex = valleysInBetween.reduce((lowest, v) => rawData[v] < rawData[lowest] ? v : lowest, valleysInBetween[0]);
+
+                cycles.push({
+                    num: cycles.length + 1,
+                    tStart: timeData[pStart],
+                    tEnd: timeData[pEnd],
+                    duration: timeData[pEnd] - timeData[pStart],
+                    maxVal: rawData[pStart],
+                    maxTime: timeData[pStart],
+                    minVal: rawData[vIndex],
+                    minTime: timeData[vIndex],
+                    amplitude: rawData[pStart] - rawData[vIndex]
+                });
+            }
+            return cycles;
+        }
+
+        function calculateSummary(cycles) {
+            if (!cycles || cycles.length === 0) return null;
+
+            const maxVals = cycles.map(c => c.maxVal);
+            const minVals = cycles.map(c => c.minVal);
+            const durations = cycles.map(c => c.duration);
+
+            const mean = arr => arr.reduce((a, b) => a + b, 0) / arr.length;
+            const sd = (arr, m) => arr.length > 1 ? Math.sqrt(arr.reduce((a, b) => a + Math.pow(b - m, 2), 0) / (arr.length - 1)) : 0;
+
+            let meanMax = mean(maxVals);
+            let sdMax = sd(maxVals, meanMax);
+            let meanMin = mean(minVals);
+            let sdMin = sd(minVals, meanMin);
+            let meanDur = mean(durations);
+            let sdDur = sd(durations, meanDur);
+            
+            // Cadência (1 ciclo = 1 passada de uma perna. Para contar os passos das 2 pernas num minuto: 120 / Duração média)
+            let cadence = meanDur > 0 ? (120 / meanDur) : 0; 
+
+            return { meanMax, sdMax, meanMin, sdMin, meanDur, sdDur, cadence, count: cycles.length };
+        }
+
+        function updateStats() {
+            const cycles = calculateCycles();
+            const summary = calculateSummary(cycles);
+
+            if (summary) {
+                document.getElementById('cycle-count').innerText = summary.count;
+                document.getElementById('cycle-mean-dur').innerText = fmt(summary.meanDur);
+                document.getElementById('cycle-cadence').innerText = fmt(summary.cadence, 2);
+                
+                document.getElementById('peak-mean').innerText = fmt(summary.meanMax);
+                document.getElementById('peak-sd').innerText = fmt(summary.sdMax);
+                
+                document.getElementById('valley-mean').innerText = fmt(summary.meanMin);
+                document.getElementById('valley-sd').innerText = fmt(summary.sdMin);
+            } else {
+                document.getElementById('cycle-count').innerText = '0';
+                document.getElementById('cycle-mean-dur').innerText = '0,0000';
+                document.getElementById('cycle-cadence').innerText = '0,00';
+                document.getElementById('peak-mean').innerText = '0,0000';
+                document.getElementById('peak-sd').innerText = '0,0000';
+                document.getElementById('valley-mean').innerText = '0,0000';
+                document.getElementById('valley-sd').innerText = '0,0000';
+            }
+        }
+
+        async function exportAllToZip() {
+            const cycles = calculateCycles();
+            if (cycles.length === 0 || !chartInstance) {
+                alert("Nenhum ciclo completo identificado para exportar. Lembre-se: para formar um ciclo válido, marque pelo menos 2 picos e 1 vale entre eles.");
+                return;
+            }
+
+            // Cria instância do JSZip e uma pasta principal com prefixo analysed_
+            const zip = new JSZip();
+            const baseFolderName = `analysed_${currentFileName}`;
+            const folder = zip.folder(baseFolderName);
+
+            // 1. Arquivo de Imagem (PNG)
+            const imageStr = chartInstance.toBase64Image('image/png', 1.0).split(',')[1];
+            folder.file(`analysed_${currentFileName}_Grafico.png`, imageStr, {base64: true});
+
+            // Processamento das Estatísticas
+            const summary = calculateSummary(cycles);
+
+            // 2. Arquivo de Relatório Resumido (CSV) - Exatamente igual ao modelo (Separador ;)
+            let reportCsv = "Metrica;Valor\n";
+            reportCsv += `Media dos valores maximos;${fmt(summary.meanMax)}\n`;
+            reportCsv += `Desvio padrao dos valores maximos;${fmt(summary.sdMax)}\n`;
+            reportCsv += `Media dos valores minimos;${fmt(summary.meanMin)}\n`;
+            reportCsv += `Desvio padrao dos valores minimos;${fmt(summary.sdMin)}\n`;
+            reportCsv += `Media de duracao do ciclo;${fmt(summary.meanDur)}\n`;
+            reportCsv += `Desvio padrao da duracao do ciclo;${fmt(summary.sdDur)}\n`;
+            reportCsv += `Cadencia de corrida (passos por minuto);${fmt(summary.cadence, 2)}\n`;
+            
+            folder.file(`analysed_${currentFileName}_Dados_Resumidos.csv`, reportCsv);
+
+            // 3. Arquivo de Dados Completos do Ciclo (CSV) - Exatamente igual ao modelo (Separador ;)
+            let dataCsv = "Numero do ciclo;Tempo inicial do ciclo;Tempo final do ciclo;Duracao do ciclo;Valor maximo (picos);Tempo que ocorre o valor maximo;Valor minimo (vales);Tempo que ocorre o valor minimo;Amplitude do ciclo\n";
+            
+            cycles.forEach(cycle => {
+                dataCsv += `${fmt(cycle.num)};${fmt(cycle.tStart)};${fmt(cycle.tEnd)};${fmt(cycle.duration)};${fmt(cycle.maxVal)};${fmt(cycle.maxTime)};${fmt(cycle.minVal)};${fmt(cycle.minTime)};${fmt(cycle.amplitude)}\n`;
+            });
+            
+            folder.file(`analysed_${currentFileName}_Dados_Completos.csv`, dataCsv);
+
+            // Gerar e baixar o arquivo ZIP
+            const content = await zip.generateAsync({type:"blob"});
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(content);
+            link.download = baseFolderName + ".zip";
+            link.style.visibility = 'hidden';
+            
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+    </script>
+</body>
+</html>
